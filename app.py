@@ -7,6 +7,30 @@ import requests
 from model import MODEL_ID, classify
 from pubmed import find_sentences
 
+LABEL_INFO = {
+    "mechanism": "One drug changes how the body absorbs, breaks down, or clears the other (for example, raises its blood levels).",
+    "effect": "Taking them together changes what the drugs do (for example, more bleeding or more drowsiness).",
+    "advise": "A warning or recommendation about using them together.",
+    "int": "Says the drugs interact, without details.",
+    "none": "No interaction between these two drugs is described.",
+}
+
+TYPES = "### Types\n\n" + "\n\n".join(f"**{label}**: {text}" for label, text in LABEL_INFO.items())
+
+ABOUT = ("**About the model:** PubMedBERT fine-tuned on the DDI 2013 corpus. "
+         "Test micro-F1 0.83 over the four interaction types. "
+         "It labels what each sentence says about the interaction between 2 drugs.\n\n"
+         "*Research demo, not medical advice.*")
+
+CSS = """
+#title {text-align: center;}
+#title h1 {font-size: 3rem;}
+#check-btn {background: #86efac !important; color: #0f172a !important; border: none !important;}
+#examples svg {display: none !important;}
+#types strong {color: #7dd3fc;}
+footer {display: none !important;}
+"""
+
 
 def highlight(sentence, e1, e2):
     return (sentence[:e1[0]] + "**" + sentence[e1[0]:e1[1]] + "**"
@@ -14,7 +38,7 @@ def highlight(sentence, e1, e2):
             + sentence[e2[1]:])
 
 
-def check(drug1, drug2):
+def check(drug1, drug2, show_all):
     drug1, drug2 = drug1.strip(), drug2.strip()
     if not drug1 or not drug2:
         return "Enter two drug names."
@@ -28,33 +52,65 @@ def check(drug1, drug2):
         return f"No PubMed sentences found that mention both **{drug1}** and **{drug2}**."
 
     preds = classify(hits)
-    counts = Counter(p["label"] for p in preds)
-    summary = ", ".join(f"{n} {label}" for label, n in counts.most_common())
-    lines = [f"### {len(hits)} sentences found: {summary}", ""]
+    # Interactions first, most confident first; "none" at the end.
+    rows = sorted(zip(hits, preds), key=lambda hp: (hp[1]["label"] == "none", -hp[1]["confidence"]))
+    found = [(h, p) for h, p in rows if p["label"] != "none"]
+
+    lines = []
     if not MODEL_ID:
-        lines.insert(0, "*Dummy predictions: model not connected yet.*\n")
-    for h, p in zip(hits, preds):
-        lines.append(f"- **{p['label']}** ({p['confidence']:.0%}): "
-                     f"{highlight(h['sentence'], h['e1_span'], h['e2_span'])} "
-                     f"[PubMed {h['pmid']}]({h['url']})")
+        lines.append("*Dummy predictions: model not connected yet.*\n")
+
+    if found:
+        counts = Counter(p["label"] for _, p in found).most_common()
+        lines.append(f"## {len(found)} of {len(hits)} sentences describe an interaction "
+                     f"between {drug1} and {drug2}")
+        lines.append("Types found: " + ", ".join(f"**{label}** ({n})" for label, n in counts)
+                     + ". See the types on the right for what each one means.")
+    else:
+        lines.append(f"## No sentences describe an interaction between {drug1} and {drug2}")
+        lines.append(f"Checked {len(hits)} sentences that mention both. "
+                     "This does **not** mean the combination is safe.")
+
+    shown = rows if show_all else found
+    if shown:
+        lines.append("")
+        for h, p in shown:
+            lines.append(f"- **{p['label']}** ({p['confidence']:.0%}): "
+                         f"{highlight(h['sentence'], h['e1_span'], h['e2_span'])} "
+                         f"[PubMed {h['pmid']}]({h['url']})")
+
+    hidden = len(hits) - len(found)
+    if not show_all and hidden:
+        lines.append(f"\n*{hidden} sentences labeled none are hidden. "
+                     "Tick \"Show all sentences\" to see them.*")
     return "\n".join(lines)
 
 
 with gr.Blocks(title="DrugLink") as demo:
-    gr.Markdown("# DrugLink\nSee what PubMed abstracts say about how two drugs interact. "
-                "Each sentence is labeled by a fine-tuned PubMedBERT model: "
-                "**mechanism**, **effect**, **advise**, **int**, or **none**.\n\n"
-                "*Research demo, not medical advice.*")
+    gr.Markdown("# DrugLink\nSee what PubMed abstracts say about how two drugs interact",
+                elem_id="title")
     with gr.Row():
-        d1 = gr.Textbox(label="Drug 1", placeholder="warfarin")
-        d2 = gr.Textbox(label="Drug 2", placeholder="aspirin")
-    btn = gr.Button("Check", variant="primary")
-    out = gr.Markdown()
-    btn.click(check, [d1, d2], out)
-    gr.Examples([["warfarin", "aspirin"], ["ketoconazole", "midazolam"]], [d1, d2])
-    gr.Markdown("**About the model:** PubMedBERT fine-tuned on the DDI 2013 corpus. "
-                "Test micro-F1 0.83 over the four interaction types. "
-                "It judges what each sentence says, not whether an interaction is real.")
+        with gr.Column(scale=3):
+            with gr.Row():
+                d1 = gr.Textbox(label="Drug 1", placeholder="Drug 1")
+                d2 = gr.Textbox(label="Drug 2", placeholder="Drug 2")
+            show_all = gr.Checkbox(label="Show all sentences (including none)", value=False)
+            btn = gr.Button("Check interaction", elem_id="check-btn")
+            gr.Examples(
+                [["warfarin", "aspirin"],
+                 ["ketoconazole", "midazolam"],
+                 ["simvastatin", "clarithromycin"],
+                 ["digoxin", "amiodarone"],
+                 ["sildenafil", "nitroglycerin"]],
+                [d1, d2], elem_id="examples")
+            out = gr.Markdown()
+        with gr.Column(scale=1):
+            gr.Markdown(TYPES, elem_id="types")
+            gr.Markdown("---")
+            gr.Markdown(ABOUT)
+
+    btn.click(check, [d1, d2, show_all], out)
+    show_all.change(check, [d1, d2, show_all], out)
 
 if __name__ == "__main__":
-    demo.launch()
+    demo.launch(css=CSS)
