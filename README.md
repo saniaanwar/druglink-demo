@@ -39,7 +39,7 @@ pip install -r requirements.txt gradio
 MODEL_ID=saniaanwar/druglink-pubmedbert python app.py
 ```
 
-Open the link it prints (http://127.0.0.1:7860). The first search downloads the model (about 440 MB), so it takes longer; later searches are fast.
+Open the link it prints (usually http://127.0.0.1:7860). The first search downloads the model (about 440 MB), so it takes longer; later searches are fast.
 
 Without `MODEL_ID`, the app runs with dummy predictions, which is useful for testing the page.
 
@@ -50,6 +50,8 @@ Without `MODEL_ID`, the app runs with dummy predictions, which is useful for tes
 | `app.py` | The Gradio web page |
 | `pubmed.py` | PubMed search and sentence filtering |
 | `model.py` | Loads the model and labels sentences |
+
+A single-file version of this demo is also in the DrugLink repo as `demo.py`.
 
 ## Limitations
 
